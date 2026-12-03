@@ -13,17 +13,26 @@ const toPath = (uri: string): string =>
   uri.startsWith(FILE_SCHEME) ? uri.slice(FILE_SCHEME.length) : uri;
 
 class PhotoStorageService {
+  // The picker keeps a single native callback, so a second launch while one is
+  // open overwrites it and the library then invokes it twice, which aborts the
+  // app. Ignore taps until the current pick finishes.
+  private isPicking = false;
+
   // Opens the gallery and copies the chosen photo into app storage. The
   // picker's own result lives in a cache folder the OS may clear, which would
   // leave an alarm without its photo weeks later.
   async pickAndStorePhoto(): Promise<PhotoPickResult> {
+    if (this.isPicking) {
+      return { status: 'cancelled' };
+    }
+    this.isPicking = true;
     try {
+      // No resize options: the picker's resize path is what fails on some
+      // devices, so the original is copied as-is instead.
       const response = await launchImageLibrary({
         mediaType: 'photo',
         selectionLimit: 1,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        quality: 0.8,
+        includeExtra: false,
       });
 
       if (response.didCancel) {
@@ -40,6 +49,8 @@ class PhotoStorageService {
       return { status: 'picked', uri: `${FILE_SCHEME}${destination}` };
     } catch {
       return { status: 'error' };
+    } finally {
+      this.isPicking = false;
     }
   }
 

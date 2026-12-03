@@ -22,6 +22,7 @@ import StackTowerGame from '../../components/games/stack-tower/StackTowerGame';
 import CurvePongGame from '../../components/games/curve-pong/CurvePongGame';
 import MonsterTruckGame from '../../components/games/monster-truck/MonsterTruckGame';
 import ShadowDuelGame from '../../components/games/shadow-duel/ShadowDuelGame';
+import BowlingGame from '../../components/games/bowling/BowlingGame';
 import {
   challengeScreenString,
   commonString,
@@ -70,6 +71,7 @@ const ChallengeScreen: FC = () => {
         'pong',
         'truck',
         'duel',
+        'bowling',
         'math',
       ];
       return candidates[Math.floor(Math.random() * candidates.length)];
@@ -322,6 +324,29 @@ const ChallengeScreen: FC = () => {
         <View style={styles.gameStage}>
           <ShadowDuelGame
             enemyHp={70}
+            isAlarmMode={true}
+            onSuccess={handleGameSuccess}
+            onExit={handleEmergencySnooze}
+          />
+          <GameTimerBadge remainingSeconds={remainingSeconds} />
+        </View>
+      </SafeAreaContainer>
+    );
+  }
+
+  // If Bowling Wake-up Quest
+  if (challengeType === 'bowling') {
+    return (
+      <SafeAreaContainer edges={['top', 'left', 'right', 'bottom']}>
+        <CustomHeader
+          title={gamesString.bowlingCardTitle}
+          showBack={true}
+          onBackPress={handleEmergencySnooze}
+        />
+        <View style={styles.gameStage}>
+          <BowlingGame
+            mode="pins"
+            targetValue={10}
             isAlarmMode={true}
             onSuccess={handleGameSuccess}
             onExit={handleEmergencySnooze}

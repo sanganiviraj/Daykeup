@@ -15,6 +15,9 @@ export const styles = StyleSheet.create({
     gap: verticalScale(12),
     borderWidth: verticalScale(1),
     borderColor: Colors.white,
+    // Android draws the elevation shadow from the background outline; a gradient has none,
+    // so without this the shadow shows as a square box while the card fades in.
+    backgroundColor: Colors.white,
     shadowColor: Colors.brandBrown,
     shadowOffset: { width: 0, height: verticalScale(10) },
     shadowOpacity: 0.08,

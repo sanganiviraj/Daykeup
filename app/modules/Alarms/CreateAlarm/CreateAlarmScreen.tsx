@@ -61,6 +61,7 @@ const CHALLENGES: {
   { type: 'pong', label: createAlarmString.challengePong, subtitle: createAlarmString.subPong },
   { type: 'truck', label: createAlarmString.challengeTruck, subtitle: createAlarmString.subTruck },
   { type: 'duel', label: createAlarmString.challengeDuel, subtitle: createAlarmString.subDuel },
+  { type: 'bowling', label: createAlarmString.challengeBowling, subtitle: createAlarmString.subBowling },
   { type: 'math', label: createAlarmString.challengeMath, subtitle: createAlarmString.subMath },
   { type: 'mystery', label: createAlarmString.challengeMystery, subtitle: createAlarmString.subMystery },
 ];

@@ -8,6 +8,7 @@ export type ChallengeType =
   | 'pong'
   | 'truck'
   | 'duel'
+  | 'bowling'
   | 'math'
   | 'memory'
   | 'pattern'
@@ -150,6 +151,7 @@ export type RootStackParamList = {
   PongGameScreen: { isWakeUpChallenge?: boolean; alarmId?: string } | undefined;
   TruckGameScreen: { isWakeUpChallenge?: boolean; alarmId?: string } | undefined;
   DuelGameScreen: { isWakeUpChallenge?: boolean; alarmId?: string } | undefined;
+  BowlingGameScreen: { isWakeUpChallenge?: boolean; alarmId?: string } | undefined;
   SuccessScreen: { earnedXp?: number; streak?: number } | undefined;
   FailureScreen: { reason?: string; alarmId?: string } | undefined;
   ProfileScreen: undefined;

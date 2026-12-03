@@ -1,4 +1,11 @@
-import React, { FC, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  FC,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { AppState, ScrollView, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -11,11 +18,20 @@ import {
 import { AppIconName } from '../../components/app-icon/AppIcon';
 import { Routes, permissionsString } from '../../constants';
 import { Colors } from '../../theme/Colors';
-import { AlarmPermissionKey, AlarmPermissionStatus, AlarmService } from '../../services';
+import {
+  AlarmPermissionKey,
+  AlarmPermissionStatus,
+  AlarmService,
+} from '../../services';
 import { RootStackParamList } from '../../types';
 import { styles } from './PermissionsScreenStyles';
 
+const RECHECK_DELAYS_MS = [500, 1500];
+
 type ManualKey = 'lockScreen' | 'autostart';
+// Android can't report these Xiaomi settings, so a row is only marked done once
+// the user confirms it, never just because the settings screen was opened.
+type ManualStep = 'idle' | 'opened' | 'confirmed';
 
 interface PermissionRowProps {
   icon: AppIconName;
@@ -25,36 +41,79 @@ interface PermissionRowProps {
   actionLabel: string;
   doneLabel: string;
   onPress: () => void;
+  secondaryLabel?: string;
+  onSecondaryPress?: () => void;
 }
 
 const PermissionRow: FC<PermissionRowProps> = memo(
-  ({ icon, title, description, done, actionLabel, doneLabel, onPress }) => (
-    <View style={[styles.row, done && styles.rowDone]}>
-      <View style={[styles.rowIcon, done && styles.rowIconDone]}>
-        <AppIcon
-          name={done ? 'check' : icon}
-          size="md"
-          color={done ? Colors.white : Colors.brandOrange}
-        />
+  ({
+    icon,
+    title,
+    description,
+    done,
+    actionLabel,
+    doneLabel,
+    onPress,
+    secondaryLabel,
+    onSecondaryPress,
+  }) => {
+    const hasSecondary = Boolean(secondaryLabel && onSecondaryPress);
+    return (
+      <View style={[styles.row, done && styles.rowDone]}>
+        <View style={styles.rowMain}>
+          <View style={[styles.rowIcon, done && styles.rowIconDone]}>
+            <AppIcon
+              name={done ? 'check' : icon}
+              size="md"
+              color={done ? Colors.white : Colors.brandOrange}
+            />
+          </View>
+          <View style={styles.rowText}>
+            <AppText style={styles.rowTitle}>{title}</AppText>
+            <AppText style={styles.rowDesc}>{description}</AppText>
+          </View>
+          {done ? (
+            <AppText style={styles.doneText}>{doneLabel}</AppText>
+          ) : hasSecondary ? null : (
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={onPress}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`${actionLabel} ${title}`}
+            >
+              <AppText style={styles.actionBtnText}>{actionLabel}</AppText>
+            </TouchableOpacity>
+          )}
+        </View>
+        {!done && hasSecondary ? (
+          <View style={styles.actionGroup}>
+            {secondaryLabel && onSecondaryPress ? (
+              <TouchableOpacity
+                onPress={onSecondaryPress}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`${secondaryLabel} ${title}`}
+              >
+                <AppText style={styles.secondaryBtnText}>
+                  {secondaryLabel}
+                </AppText>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              style={styles.actionBtn}
+              onPress={onPress}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`${actionLabel} ${title}`}
+            >
+              <AppText style={styles.actionBtnText}>{actionLabel}</AppText>
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
-      <View style={styles.rowText}>
-        <AppText style={styles.rowTitle}>{title}</AppText>
-        <AppText style={styles.rowDesc}>{description}</AppText>
-      </View>
-      {done ? (
-        <AppText style={styles.doneText}>{doneLabel}</AppText>
-      ) : (
-        <TouchableOpacity
-          style={styles.actionBtn}
-          onPress={onPress}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel={`${actionLabel} ${title}`}>
-          <AppText style={styles.actionBtnText}>{actionLabel}</AppText>
-        </TouchableOpacity>
-      )}
-    </View>
-  ),
+    );
+  },
 );
 PermissionRow.displayName = 'PermissionRow';
 
@@ -97,12 +156,13 @@ const REQUIRED_ROWS: ReadonlyArray<{
 ];
 
 const PermissionsScreen: FC = () => {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [status, setStatus] = useState<AlarmPermissionStatus | null>(null);
   const [isXiaomi, setIsXiaomi] = useState<boolean>(false);
-  const [opened, setOpened] = useState<Record<ManualKey, boolean>>({
-    lockScreen: false,
-    autostart: false,
+  const [steps, setSteps] = useState<Record<ManualKey, ManualStep>>({
+    lockScreen: 'idle',
+    autostart: 'idle',
   });
 
   const refresh = useCallback(async () => {
@@ -115,39 +175,58 @@ const PermissionsScreen: FC = () => {
   }, []);
 
   // Permissions are granted on system screens, so re-check whenever the user comes back.
+  // The system can apply a setting (e.g. battery "Unrestricted") a moment after the app
+  // resumes, so re-check a few times instead of trusting the first read.
   useEffect(() => {
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const clearTimers = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+    };
     refresh();
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') {
+        clearTimers();
         refresh();
+        timers = RECHECK_DELAYS_MS.map(delay => setTimeout(refresh, delay));
       }
     });
-    return () => sub.remove();
+    return () => {
+      clearTimers();
+      sub.remove();
+    };
   }, [refresh]);
 
   const handleRequest = useCallback(
     async (key: AlarmPermissionKey) => {
       await AlarmService.requestPermission(key);
       refresh();
+      RECHECK_DELAYS_MS.forEach(delay => setTimeout(refresh, delay));
     },
     [refresh],
   );
 
   const handleOpenLockScreen = useCallback(async () => {
-    setOpened(prev => ({ ...prev, lockScreen: true }));
+    setSteps(prev => ({ ...prev, lockScreen: 'opened' }));
     await AlarmService.openLockScreenPermissionSettings();
   }, []);
 
   const handleOpenAutostart = useCallback(async () => {
-    setOpened(prev => ({ ...prev, autostart: true }));
+    setSteps(prev => ({ ...prev, autostart: 'opened' }));
     await AlarmService.openAutoStartSettings();
+  }, []);
+
+  const confirmStep = useCallback((key: ManualKey) => {
+    setSteps(prev => ({ ...prev, [key]: 'confirmed' }));
   }, []);
 
   const allGranted = useMemo(
     () => !!status && Object.values(status).every(Boolean),
     [status],
   );
-  const manualDone = !isXiaomi || (opened.lockScreen && opened.autostart);
+  const manualDone =
+    !isXiaomi ||
+    (steps.lockScreen === 'confirmed' && steps.autostart === 'confirmed');
   const canContinue = allGranted && manualDone;
 
   const handleContinue = useCallback(async () => {
@@ -156,10 +235,14 @@ const PermissionsScreen: FC = () => {
   }, [navigation]);
 
   return (
-    <SafeAreaContainer backgroundColor={Colors.white} edges={['top', 'left', 'right', 'bottom']}>
+    <SafeAreaContainer
+      backgroundColor={Colors.white}
+      edges={['top', 'left', 'right', 'bottom']}
+    >
       <ScrollView
         contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.iconBadge}>
           <AppIcon name="shieldCheck" size="lg" color={Colors.brandOrange} />
         </View>
@@ -168,7 +251,9 @@ const PermissionsScreen: FC = () => {
         </View>
         <AppText style={styles.title}>{permissionsString.title}</AppText>
         <AppText style={styles.subtitle}>
-          {isXiaomi ? permissionsString.subtitleXiaomi : permissionsString.subtitle}
+          {isXiaomi
+            ? permissionsString.subtitleXiaomi
+            : permissionsString.subtitle}
         </AppText>
 
         {REQUIRED_ROWS.map(row => (
@@ -189,24 +274,54 @@ const PermissionsScreen: FC = () => {
             <AppText style={styles.sectionTitle}>
               {permissionsString.xiaomiSection.toUpperCase()}
             </AppText>
-            <AppText style={styles.sectionHint}>{permissionsString.xiaomiHint}</AppText>
+            <AppText style={styles.sectionHint}>
+              {permissionsString.xiaomiHint}
+            </AppText>
             <PermissionRow
               icon="hand"
               title={permissionsString.lockScreenTitle}
               description={permissionsString.lockScreenDesc}
-              done={opened.lockScreen}
-              actionLabel={permissionsString.openBtn}
-              doneLabel={permissionsString.statusOpened}
-              onPress={handleOpenLockScreen}
+              done={steps.lockScreen === 'confirmed'}
+              actionLabel={
+                steps.lockScreen === 'opened'
+                  ? permissionsString.confirmBtn
+                  : permissionsString.openBtn
+              }
+              doneLabel={permissionsString.statusDone}
+              onPress={
+                steps.lockScreen === 'opened'
+                  ? () => confirmStep('lockScreen')
+                  : handleOpenLockScreen
+              }
+              secondaryLabel={
+                steps.lockScreen === 'opened'
+                  ? permissionsString.openAgainBtn
+                  : undefined
+              }
+              onSecondaryPress={handleOpenLockScreen}
             />
             <PermissionRow
               icon="play"
               title={permissionsString.autostartTitle}
               description={permissionsString.autostartDesc}
-              done={opened.autostart}
-              actionLabel={permissionsString.openBtn}
-              doneLabel={permissionsString.statusOpened}
-              onPress={handleOpenAutostart}
+              done={steps.autostart === 'confirmed'}
+              actionLabel={
+                steps.autostart === 'opened'
+                  ? permissionsString.confirmBtn
+                  : permissionsString.openBtn
+              }
+              doneLabel={permissionsString.statusDone}
+              onPress={
+                steps.autostart === 'opened'
+                  ? () => confirmStep('autostart')
+                  : handleOpenAutostart
+              }
+              secondaryLabel={
+                steps.autostart === 'opened'
+                  ? permissionsString.openAgainBtn
+                  : undefined
+              }
+              onSecondaryPress={handleOpenAutostart}
             />
           </>
         ) : null}
@@ -214,7 +329,9 @@ const PermissionsScreen: FC = () => {
 
       <View style={styles.footer}>
         {!canContinue ? (
-          <AppText style={styles.footerHint}>{permissionsString.remainingHint}</AppText>
+          <AppText style={styles.footerHint}>
+            {permissionsString.remainingHint}
+          </AppText>
         ) : null}
         <CustomButton
           title={permissionsString.continueBtn}

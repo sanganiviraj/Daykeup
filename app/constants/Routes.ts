@@ -19,6 +19,7 @@ const Routes = {
   pongGame: 'PongGameScreen',
   truckGame: 'TruckGameScreen',
   duelGame: 'DuelGameScreen',
+  bowlingGame: 'BowlingGameScreen',
   success: 'SuccessScreen',
   failure: 'FailureScreen',
 } as const;
