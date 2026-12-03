@@ -18,6 +18,7 @@ import StackGameScreen from '../../modules/Games/StackGameScreen';
 import PongGameScreen from '../../modules/Games/PongGameScreen';
 import TruckGameScreen from '../../modules/Games/TruckGameScreen';
 import DuelGameScreen from '../../modules/Games/DuelGameScreen';
+import BowlingGameScreen from '../../modules/Games/BowlingGameScreen';
 import SuccessScreen from '../../modules/Result/Success/SuccessScreen';
 import FailureScreen from '../../modules/Result/Failure/FailureScreen';
 
@@ -99,6 +100,11 @@ const RootStack: FC<RootStackProps> = ({ initialRouteName = Routes.home }) => {
       <Stack.Screen
         name={Routes.duelGame}
         component={DuelGameScreen}
+        options={{ animation: 'slide_from_bottom' }}
+      />
+      <Stack.Screen
+        name={Routes.bowlingGame}
+        component={BowlingGameScreen}
         options={{ animation: 'slide_from_bottom' }}
       />
       <Stack.Screen

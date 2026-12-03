@@ -13,6 +13,7 @@ export const styles = StyleSheet.create({
   },
   shadow: {
     borderRadius: verticalScale(27),
+    backgroundColor: Colors.primary,
     shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: verticalScale(8) },
     shadowOpacity: 0.35,

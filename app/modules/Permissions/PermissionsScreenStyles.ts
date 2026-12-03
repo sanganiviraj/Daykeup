@@ -60,8 +60,6 @@ export const styles = StyleSheet.create({
     marginBottom: verticalScale(12),
   },
   row: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: Colors.brandCreamLight,
     borderWidth: 1,
     borderColor: Colors.creamBorder,
@@ -69,6 +67,10 @@ export const styles = StyleSheet.create({
     paddingHorizontal: horizontalScale(14),
     paddingVertical: verticalScale(12),
     marginBottom: verticalScale(10),
+  },
+  rowMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   rowDone: {
     backgroundColor: Colors.surfaceContainer,
@@ -107,6 +109,18 @@ export const styles = StyleSheet.create({
     paddingHorizontal: horizontalScale(16),
     paddingVertical: verticalScale(8),
     borderRadius: verticalScale(12),
+  },
+  actionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: horizontalScale(16),
+    marginTop: verticalScale(10),
+  },
+  secondaryBtnText: {
+    fontSize: moderateScale(12),
+    fontWeight: '700',
+    color: Colors.brandOrange,
   },
   actionBtnText: {
     fontSize: moderateScale(13),

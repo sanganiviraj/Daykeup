@@ -58,6 +58,13 @@ const GAMES = [
     title: gamesString.duelCardTitle,
     desc: gamesString.duelCardDesc,
   },
+  {
+    key: 'bowling',
+    route: Routes.bowlingGame,
+    icon: challengeIcons.bowling,
+    title: gamesString.bowlingCardTitle,
+    desc: gamesString.bowlingCardDesc,
+  },
 ] as const;
 
 const GamesHubScreen: FC = () => {

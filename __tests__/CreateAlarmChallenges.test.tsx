@@ -63,6 +63,9 @@ describe('CreateAlarmScreen Wake-Up Challenge Card', () => {
     const mathBtn = root.findByProps({
       accessibilityLabel: createAlarmString.challengeMath,
     });
+    const bowlingBtn = root.findByProps({
+      accessibilityLabel: createAlarmString.challengeBowling,
+    });
     const mysteryBtn = root.findByProps({
       accessibilityLabel: createAlarmString.challengeMystery,
     });
@@ -71,6 +74,7 @@ describe('CreateAlarmScreen Wake-Up Challenge Card', () => {
     expect(hockeyBtn).toBeDefined();
     expect(stackBtn).toBeDefined();
     expect(pongBtn).toBeDefined();
+    expect(bowlingBtn).toBeDefined();
     expect(mathBtn).toBeDefined();
     expect(mysteryBtn).toBeDefined();
 
