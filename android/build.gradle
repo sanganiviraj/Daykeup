@@ -15,6 +15,10 @@ buildscript {
         classpath("com.android.tools.build:gradle")
         classpath("com.facebook.react:react-native-gradle-plugin")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin")
+        // Firebase Crashlytics. Both plugins are only applied in app/build.gradle when
+        // app/google-services.json exists, so a checkout without it still builds.
+        classpath("com.google.gms:google-services:4.6.0")
+        classpath("com.google.firebase:firebase-crashlytics-gradle:3.0.8")
     }
 }
 

@@ -149,7 +149,7 @@ describe('OnboardingScreen', () => {
     expect(AlarmService.markOnboardingCompleted).toHaveBeenCalled();
     expect(AlarmService.schedule).not.toHaveBeenCalled();
     expect(store.getState().alarm.alarms).toHaveLength(0);
-    expect(mockReset).toHaveBeenCalledWith({ index: 0, routes: [{ name: Routes.home }] });
+    expect(mockReset).toHaveBeenCalledWith({ index: 0, routes: [{ name: Routes.permissions }] });
   });
 
   it('creates and schedules an alarm from the chosen answers on the last step', () => {
@@ -185,6 +185,6 @@ describe('OnboardingScreen', () => {
     });
     expect(AlarmService.schedule).toHaveBeenCalledWith(alarm);
     expect(AlarmService.markOnboardingCompleted).toHaveBeenCalled();
-    expect(mockReset).toHaveBeenCalledWith({ index: 0, routes: [{ name: Routes.home }] });
+    expect(mockReset).toHaveBeenCalledWith({ index: 0, routes: [{ name: Routes.permissions }] });
   });
 });

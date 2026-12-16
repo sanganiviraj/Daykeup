@@ -13,10 +13,17 @@ import {
   store,
 } from './app/redux';
 import { RootStack } from './app/navigation';
-import { AlarmService, StatsStorageService } from './app/services';
+import {
+  AlarmService,
+  CrashReporting,
+  StatsStorageService,
+} from './app/services';
 import { Routes } from './app/constants';
 import { RootStackParamList } from './app/types';
 import { toDateKey } from './app/utils';
+
+// Installs the JS error handler as early as possible (no-op when Crashlytics is not configured).
+CrashReporting.init();
 
 function App(): React.JSX.Element {
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
@@ -74,6 +81,9 @@ function App(): React.JSX.Element {
             AlarmService.schedule(alarm);
           }
         });
+        if (savedAlarms.some(alarm => alarm.enabled)) {
+          AlarmService.warnIfExactAlarmDenied();
+        }
       }
     });
 
@@ -81,6 +91,7 @@ function App(): React.JSX.Element {
     const subscription = DeviceEventEmitter.addListener(
       'ON_ALARM_TRIGGERED',
       (event: { alarmId?: string }) => {
+        CrashReporting.breadcrumb('alarm_fired');
         if (navigationRef.isReady()) {
           navigationRef.navigate(Routes.alarmRinging, {
             alarmId: event?.alarmId,
@@ -94,6 +105,10 @@ function App(): React.JSX.Element {
     const appStateSub = AppState.addEventListener('change', state => {
       if (state !== 'active') {
         return;
+      }
+      // Exact-alarm access can be revoked in Settings while the app is away.
+      if (store.getState().alarm.alarms.some(alarm => alarm.enabled)) {
+        AlarmService.warnIfExactAlarmDenied();
       }
       AlarmService.getInitialAlarm().then(alarmId => {
         if (

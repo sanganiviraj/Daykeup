@@ -20,6 +20,8 @@ export interface CurvePongGameProps {
   onFailure?: () => void;
   onExit?: () => void;
   isAlarmMode?: boolean;
+  // Called when the WebView fails to load or its renderer dies (the alarm falls back to math).
+  onLoadError?: () => void;
 }
 
 const CurvePongGame: FC<CurvePongGameProps> = ({
@@ -28,6 +30,7 @@ const CurvePongGame: FC<CurvePongGameProps> = ({
   onFailure,
   onExit,
   isAlarmMode = false,
+  onLoadError,
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [winner, setWinner] = useState<'p1' | 'p2' | null>(null);
@@ -105,6 +108,8 @@ const CurvePongGame: FC<CurvePongGameProps> = ({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         onMessage={handleMessage}
+        onError={() => onLoadError?.()}
+        onRenderProcessGone={() => onLoadError?.()}
       />
 
       {/* Match Result Overlay */}

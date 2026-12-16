@@ -24,6 +24,7 @@ describe('CreateAlarmScreen Wake-Up Challenge Card', () => {
     jest.spyOn(AlarmService, 'getDeviceBrand').mockResolvedValue({
       brand: 'generic',
       manufacturer: 'generic',
+      oem: 'other',
       isXiaomi: false,
     });
   });

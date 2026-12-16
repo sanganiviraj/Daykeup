@@ -37,3 +37,10 @@ jest.mock('react-native-fs', () => ({
   readFile: jest.fn(() => Promise.resolve('{}')),
   writeFile: jest.fn(() => Promise.resolve()),
 }));
+
+jest.mock('@react-native-firebase/crashlytics', () => ({
+  getCrashlytics: jest.fn(() => ({})),
+  log: jest.fn(),
+  recordError: jest.fn(),
+  setUserId: jest.fn(),
+}));

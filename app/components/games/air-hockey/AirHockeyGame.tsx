@@ -21,6 +21,8 @@ export interface AirHockeyGameProps {
   onFailure?: () => void;
   onExit?: () => void;
   isAlarmMode?: boolean;
+  // Called when the WebView fails to load or its renderer dies (the alarm falls back to math).
+  onLoadError?: () => void;
 }
 
 const AirHockeyGame: FC<AirHockeyGameProps> = ({
@@ -29,6 +31,7 @@ const AirHockeyGame: FC<AirHockeyGameProps> = ({
   onFailure,
   onExit,
   isAlarmMode = false,
+  onLoadError,
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [winner, setWinner] = useState<'p1' | 'p2' | null>(null);
@@ -106,6 +109,8 @@ const AirHockeyGame: FC<AirHockeyGameProps> = ({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         onMessage={handleMessage}
+        onError={() => onLoadError?.()}
+        onRenderProcessGone={() => onLoadError?.()}
       />
 
       {/* Match Result Overlay */}

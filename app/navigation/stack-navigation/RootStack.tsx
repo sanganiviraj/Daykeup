@@ -60,12 +60,12 @@ const RootStack: FC<RootStackProps> = ({ initialRouteName = Routes.home }) => {
       <Stack.Screen
         name={Routes.alarmRinging}
         component={AlarmRingingScreen}
-        options={{ animation: 'fade' }}
+        options={{ animation: 'fade', gestureEnabled: false }}
       />
       <Stack.Screen
         name={Routes.challenge}
         component={ChallengeScreen}
-        options={{ animation: 'slide_from_right' }}
+        options={{ animation: 'slide_from_right', gestureEnabled: false }}
       />
       <Stack.Screen
         name={Routes.gamesHub}
@@ -115,7 +115,7 @@ const RootStack: FC<RootStackProps> = ({ initialRouteName = Routes.home }) => {
       <Stack.Screen
         name={Routes.failure}
         component={FailureScreen}
-        options={{ animation: 'fade' }}
+        options={{ animation: 'fade', gestureEnabled: false }}
       />
     </Stack.Navigator>
   );

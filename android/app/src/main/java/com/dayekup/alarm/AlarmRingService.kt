@@ -17,14 +17,24 @@ class AlarmRingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val alarmId = intent?.getStringExtra("ALARM_ID") ?: "default_alarm"
-        val alarmTitle = intent?.getStringExtra("ALARM_TITLE") ?: "Dayekup Wake Up"
-        val soundUri = intent?.getStringExtra("ALARM_SOUND_URI")
-        val vibrate = intent?.getBooleanExtra("ALARM_VIBRATE", true) ?: true
+        // A null intent means the system restarted the service after the process died while an
+        // alarm was ringing: restore the alarm from storage instead of going silent.
+        val restored = if (intent == null) AlarmStorage.getRinging(this) else null
+        if (intent == null && restored == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val alarmId = intent?.getStringExtra("ALARM_ID") ?: restored?.alarmId ?: "default_alarm"
+        val alarmTitle = intent?.getStringExtra("ALARM_TITLE") ?: restored?.title ?: "Dayekup Wake Up"
+        val soundUri = if (intent != null) intent.getStringExtra("ALARM_SOUND_URI") else restored?.soundUri
+        val vibrate = intent?.getBooleanExtra("ALARM_VIBRATE", true) ?: restored?.vibrate ?: true
 
-        val notification =
-            AlarmReceiver.buildAlarmNotification(this, alarmId, alarmTitle, soundUri, vibrate)
+        // Must be promoted to foreground right away. If that is refused, the notification carries
+        // its own system alarm sound so the ring is not lost when the process is stopped.
+        var foreground = true
         try {
+            val notification =
+                AlarmReceiver.buildAlarmNotification(this, alarmId, alarmTitle, soundUri, vibrate)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     AlarmReceiver.NOTIFICATION_ID,
@@ -35,12 +45,13 @@ class AlarmRingService : Service() {
                 startForeground(AlarmReceiver.NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            foreground = false
+            CrashLog.record(e, "startForeground failed")
         }
 
-        AlarmReceiver.ringAlarm(this, alarmId, alarmTitle, soundUri, vibrate)
+        AlarmReceiver.ringAlarm(this, alarmId, alarmTitle, soundUri, vibrate, viaService = foreground)
         registerUnlockReceiver(alarmId, alarmTitle, soundUri, vibrate)
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     // The full-screen intent only shows over the lock screen. Once the user unlocks, Android
@@ -71,7 +82,7 @@ class AlarmRingService : Service() {
                 try {
                     context.startActivity(launch)
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    CrashLog.record(e, "relaunch on unlock")
                 }
             }
         }
@@ -90,7 +101,9 @@ class AlarmRingService : Service() {
 
     override fun onDestroy() {
         unregisterUnlockReceiver()
-        AlarmAudioPlayer.stop()
+        // Only stop the sound when the ring was really ended. If the system is tearing the service
+        // down while the alarm is still active, START_STICKY brings it back and rings again.
+        if (AlarmStorage.getRinging(this) == null) AlarmAudioPlayer.stop()
         super.onDestroy()
     }
 }

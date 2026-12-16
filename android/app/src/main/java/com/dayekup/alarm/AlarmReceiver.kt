@@ -1,6 +1,5 @@
 package com.dayekup.alarm
 
-import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,58 +10,80 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
-import android.os.Bundle
-import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.dayekup.MainActivity
 import com.dayekup.R
 
 class AlarmReceiver : BroadcastReceiver() {
     companion object {
-        const val CHANNEL_ID = "dayekup_alarm_v5"
-        const val CHANNEL_NAME = "Dayekup Wake Up Alarms"
+        // Silent channel: sound and vibration come from AlarmAudioPlayer (a custom song, vibration
+        // toggle, looping). The notification only carries the full-screen intent.
+        const val CHANNEL_ID = "dayekup_alarm_v6"
+        // Backup channel with its own system-played alarm sound, used only when the ring service
+        // cannot start. The sound is played by the system, so it survives our process being killed.
+        const val LOUD_CHANNEL_ID = "dayekup_alarm_loud_v1"
         const val NOTIFICATION_ID = 10001
+        private const val ACTION_FULLSCREEN = "com.dayekup.ACTION_ALARM_FULLSCREEN"
 
-        fun cancelNotification(context: Context) {
+        // Everything that ends a ring: sound, vibration, wake locks, notification, service, state.
+        fun dismissAlarm(context: Context) {
             try {
-                val notificationManager =
-                    context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                notificationManager?.cancel(NOTIFICATION_ID)
+                AlarmAudioPlayer.stop()
+                AlarmStorage.clearRinging(context)
+                NativeAlarmModule.setPendingAlarmLaunch(null)
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.cancel(NOTIFICATION_ID)
                 context.stopService(Intent(context, AlarmRingService::class.java))
             } catch (e: Exception) {
-                e.printStackTrace()
+                CrashLog.record(e, "dismissAlarm")
             }
         }
 
-        fun createNotificationChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val notificationManager =
-                    context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-
-                try {
-                    notificationManager.deleteNotificationChannel("dayekup_alarm_v4")
-                    notificationManager.deleteNotificationChannel("dayekup_alarm_v3")
-                } catch (_: Exception) {}
-
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "High-priority full-screen wake-up alarms for Dayekup"
-                    enableVibration(true)
-                    vibrationPattern = longArrayOf(0, 1000, 500, 1000)
-                    setBypassDnd(true)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                    val audioAttributes = AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .build()
-                    val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                    setSound(soundUri, audioAttributes)
+        fun createNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val manager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            try {
+                for (old in listOf("dayekup_alarm_v3", "dayekup_alarm_v4", "dayekup_alarm_v5")) {
+                    manager.deleteNotificationChannel(old)
                 }
-                notificationManager.createNotificationChannel(channel)
+
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(R.string.alarm_channel_name),
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = context.getString(R.string.alarm_channel_description)
+                        setSound(null, null)
+                        enableVibration(false)
+                        setBypassDnd(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                )
+
+                val alarmAudio = AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .build()
+                val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        LOUD_CHANNEL_ID,
+                        context.getString(R.string.alarm_loud_channel_name),
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = context.getString(R.string.alarm_loud_channel_description)
+                        setSound(defaultSound, alarmAudio)
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 1000, 500, 1000)
+                        setBypassDnd(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                )
+            } catch (e: Exception) {
+                CrashLog.record(e, "createNotificationChannels")
             }
         }
 
@@ -71,12 +92,37 @@ class AlarmReceiver : BroadcastReceiver() {
             alarmId: String,
             alarmTitle: String,
             soundUri: String?,
-            vibrate: Boolean
+            vibrate: Boolean,
+            loud: Boolean = false
         ) {
-            val notification = buildAlarmNotification(context, alarmId, alarmTitle, soundUri, vibrate)
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            notificationManager?.notify(NOTIFICATION_ID, notification)
+            try {
+                val notification = buildAlarmNotification(context, alarmId, alarmTitle, soundUri, vibrate, loud)
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.notify(NOTIFICATION_ID, notification)
+            } catch (e: Exception) {
+                CrashLog.record(e, "showAlarmNotification")
+            }
+        }
+
+        private fun alarmLaunchIntent(
+            context: Context,
+            alarmId: String,
+            alarmTitle: String,
+            soundUri: String?,
+            vibrate: Boolean
+        ): Intent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_FULLSCREEN
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_INCLUDE_STOPPED_PACKAGES
+            )
+            putExtra("ALARM_TRIGGERED", true)
+            putExtra("ALARM_ID", alarmId)
+            putExtra("ALARM_TITLE", alarmTitle)
+            putExtra("ALARM_SOUND_URI", soundUri)
+            putExtra("ALARM_VIBRATE", vibrate)
         }
 
         fun buildAlarmNotification(
@@ -84,109 +130,79 @@ class AlarmReceiver : BroadcastReceiver() {
             alarmId: String,
             alarmTitle: String,
             soundUri: String?,
-            vibrate: Boolean
+            vibrate: Boolean,
+            loud: Boolean = false
         ): Notification {
-            createNotificationChannel(context)
+            createNotificationChannels(context)
 
-            val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
-                action = "com.dayekup.ACTION_ALARM_FULLSCREEN"
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_INCLUDE_STOPPED_PACKAGES
-                )
-                putExtra("ALARM_TRIGGERED", true)
-                putExtra("ALARM_ID", alarmId)
-                putExtra("ALARM_TITLE", alarmTitle)
-                putExtra("ALARM_SOUND_URI", soundUri)
-                putExtra("ALARM_VIBRATE", vibrate)
-            }
-
-            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-
-            val fullScreenPendingIntent = PendingIntent.getActivity(
+            val pendingIntent = PendingIntent.getActivity(
                 context,
                 alarmId.hashCode(),
-                fullScreenIntent,
-                pendingFlags
+                alarmLaunchIntent(context, alarmId, alarmTitle, soundUri, vibrate),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val notification = NotificationCompat.Builder(context, if (loud) LOUD_CHANNEL_ID else CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("⏰ $alarmTitle")
-                .setContentText("Rise & Conquer! Tap to dismiss.")
+                .setContentTitle(alarmTitle)
+                .setContentText(context.getString(R.string.alarm_notification_text))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setContentIntent(fullScreenPendingIntent)
-                .setFullScreenIntent(fullScreenPendingIntent, true)
+                .setContentIntent(pendingIntent)
+                .setFullScreenIntent(pendingIntent, true)
                 .setAutoCancel(false)
                 .setOngoing(true)
+                .setOnlyAlertOnce(!loud)
                 .build()
 
-            notification.flags = notification.flags or
-                Notification.FLAG_INSISTENT or
-                Notification.FLAG_ONGOING_EVENT
-
+            notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT
+            if (loud) notification.flags = notification.flags or Notification.FLAG_INSISTENT
             return notification
         }
 
-        // Wakes the screen, starts sound + vibration, tells React Native and tries to open the app.
+        // Android 14+ can revoke the full-screen intent; the ring then continues with a heads-up only.
+        private fun logFullScreenIntentState(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (manager != null && !manager.canUseFullScreenIntent()) {
+                    CrashLog.log("permission denied: full-screen intent (heads-up only)")
+                }
+            }
+        }
+
+        // Wakes the screen, starts sound + vibration (unless already ringing for this alarm), tells
+        // React Native and tries to open the app. [viaService] is false when the ring service could
+        // not start: the notification then carries its own system sound as a backup.
         fun ringAlarm(
             context: Context,
             alarmId: String,
             alarmTitle: String,
             soundUri: String?,
-            vibrate: Boolean
+            vibrate: Boolean,
+            viaService: Boolean = true
         ) {
-            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            AlarmWakeLocks.acquireScreen(context, 30_000)
+            AlarmStorage.setRinging(context, RingingState(alarmId, alarmTitle, soundUri, vibrate))
 
-            @Suppress("DEPRECATION")
-            val screenWakeLock = powerManager?.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                PowerManager.ON_AFTER_RELEASE,
-                "Dayekup:ScreenTurnOnWakeLock"
-            )
-            screenWakeLock?.acquire(60_000)
-
-            val cpuWakeLock = powerManager?.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "Dayekup:AlarmCpuWakeLock"
-            )
-            cpuWakeLock?.acquire(3 * 60 * 1000L)
-
-            AlarmAudioPlayer.start(context, soundUri, vibrate)
+            val alreadyRinging = AlarmAudioPlayer.isRinging() &&
+                AlarmAudioPlayer.ringingAlarmId() == alarmId && !AlarmAudioPlayer.isPaused()
+            if (!alreadyRinging) {
+                AlarmAudioPlayer.start(context, soundUri, vibrate, alarmId)
+            }
+            CrashLog.log("alarm rang (service=$viaService)")
 
             NativeAlarmModule.setPendingAlarmLaunch(alarmId)
             NativeAlarmModule.emitAlarmTrigger(alarmId, alarmTitle)
 
-            showAlarmNotification(context, alarmId, alarmTitle, soundUri, vibrate)
-
-            val fullScreenIntent = Intent(context, MainActivity::class.java).apply {
-                action = "com.dayekup.ACTION_ALARM_FULLSCREEN"
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_INCLUDE_STOPPED_PACKAGES
-                )
-                putExtra("ALARM_TRIGGERED", true)
-                putExtra("ALARM_ID", alarmId)
-                putExtra("ALARM_TITLE", alarmTitle)
-                putExtra("ALARM_SOUND_URI", soundUri)
-                putExtra("ALARM_VIBRATE", vibrate)
-            }
+            logFullScreenIntentState(context)
+            showAlarmNotification(context, alarmId, alarmTitle, soundUri, vibrate, loud = !viaService)
 
             try {
-                context.startActivity(fullScreenIntent)
+                context.startActivity(alarmLaunchIntent(context, alarmId, alarmTitle, soundUri, vibrate))
             } catch (e: Exception) {
-                e.printStackTrace()
+                // Blocked background start is expected; the full-screen notification covers it.
+                CrashLog.log("direct activity start blocked: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -197,6 +213,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val soundUri = intent.getStringExtra("ALARM_SOUND_URI")
         val vibrate = intent.getBooleanExtra("ALARM_VIBRATE", true)
 
+        CrashLog.log("alarm fired")
+        // Bridges the gap until the ring service takes over; always released by its timeout.
+        AlarmWakeLocks.acquireCpu(context, 30_000)
+
         // Arm tomorrow's (or the next selected day's) alarm first, so a repeating alarm keeps
         // working even if the app is never opened after this one rings.
         try {
@@ -204,11 +224,22 @@ class AlarmReceiver : BroadcastReceiver() {
                 if (stored.repeatDays.isNotEmpty()) AlarmScheduler.rearmRepeating(context, stored)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            CrashLog.record(e, "rearm repeating after fire")
         }
 
+        // The same alarm delivered twice must not restart the sound.
+        if (AlarmAudioPlayer.isRinging() && AlarmAudioPlayer.ringingAlarmId() == alarmId &&
+            !AlarmAudioPlayer.isPaused()
+        ) {
+            return
+        }
+
+        AlarmStorage.setRinging(context, RingingState(alarmId, alarmTitle, soundUri, vibrate))
+
         // The alarm broadcast runs even when the app is backgrounded or killed. A foreground
-        // service keeps the sound playing; if it cannot start, ring directly from the receiver.
+        // service keeps the sound playing; if it cannot start (Android 12+ background-start limits,
+        // Android 14 foreground-service type rules), ring from here with the backup notification
+        // sound so the alarm is never silent.
         try {
             val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
                 putExtra("ALARM_ID", alarmId)
@@ -218,8 +249,8 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             context.startForegroundService(serviceIntent)
         } catch (e: Exception) {
-            e.printStackTrace()
-            ringAlarm(context, alarmId, alarmTitle, soundUri, vibrate)
+            CrashLog.record(e, "startForegroundService failed, ringing from receiver")
+            ringAlarm(context, alarmId, alarmTitle, soundUri, vibrate, viaService = false)
         }
     }
 }

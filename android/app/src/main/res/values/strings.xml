@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">Dayekup</string>
+    <string name="alarm_channel_name">Wake-up alarm</string>
+    <string name="alarm_channel_description">Shows the wake-up challenge when an alarm rings</string>
+    <string name="alarm_loud_channel_name">Wake-up alarm (backup sound)</string>
+    <string name="alarm_loud_channel_description">Rings with its own sound if the alarm service cannot start</string>
+    <string name="alarm_notification_text">Alarm ringing. Tap to finish the challenge.</string>
 </resources>

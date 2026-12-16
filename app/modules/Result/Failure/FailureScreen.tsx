@@ -1,5 +1,5 @@
-import React, { FC, memo } from 'react';
-import { TouchableOpacity, View } from 'react-native';
+import React, { FC, memo, useEffect } from 'react';
+import { BackHandler, TouchableOpacity, View } from 'react-native';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AppIcon, AppText, SafeAreaContainer } from '../../../components';
@@ -14,6 +14,12 @@ type FailureRouteProp = RouteProp<RootStackParamList, 'FailureScreen'>;
 const FailureScreen: FC = () => {
   const navigation = useNavigation<FailureNavProp>();
   const route = useRoute<FailureRouteProp>();
+
+  // The alarm is ringing again: the only way forward is to retry the challenge.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, []);
 
   const handleRetry = () => {
     navigation.replace(Routes.alarmRinging, { alarmId: route.params?.alarmId });

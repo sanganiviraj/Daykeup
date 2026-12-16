@@ -1,5 +1,5 @@
-import React, { FC, memo } from 'react';
-import { ImageBackground, StyleSheet, View } from 'react-native';
+import React, { FC, memo, useEffect } from 'react';
+import { BackHandler, ImageBackground, StyleSheet, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -12,7 +12,7 @@ import {
 } from '../../../components';
 import { alarmRingingString, Images, Routes } from '../../../constants';
 import { useAppSelector } from '../../../hooks';
-import { AlarmService } from '../../../services';
+import { CrashReporting } from '../../../services';
 import { RootStackParamList } from '../../../types';
 import { Colors } from '../../../theme/Colors';
 import { verticalScale } from '../../../theme/Metrics';
@@ -51,6 +51,16 @@ const AlarmRingingScreen: FC = () => {
     day: 'numeric',
   });
 
+  useEffect(() => {
+    CrashReporting.breadcrumb('alarm_rang');
+  }, []);
+
+  // The alarm can only be turned off by finishing the challenge: Back does nothing here.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, []);
+
   const handleSwipeComplete = () => {
     navigation.replace(Routes.challenge, {
       alarmId: currentAlarm?.id,
@@ -83,11 +93,7 @@ const AlarmRingingScreen: FC = () => {
         ]}>
         <CustomHeader
           title={alarmRingingString.headerTitle}
-          showBack={true}
-          onBackPress={() => {
-            AlarmService.stopAlarmSound();
-            navigation.goBack();
-          }}
+          showBack={false}
           isDark={true}
         />
 

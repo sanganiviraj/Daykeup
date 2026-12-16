@@ -1,7 +1,8 @@
-import React, { FC, memo, useEffect, useState, useRef } from 'react';
+import React, { FC, memo, useCallback, useEffect, useState, useRef } from 'react';
 import {
   Alert,
   AppState,
+  BackHandler,
   ScrollView,
   TouchableOpacity,
   View,
@@ -30,7 +31,7 @@ import {
   Routes,
 } from '../../constants';
 import { useAppDispatch, useAppSelector } from '../../hooks';
-import { AlarmService } from '../../services';
+import { AlarmService, CrashReporting } from '../../services';
 import {
   awardWakePoints,
   recordWakeUp,
@@ -62,7 +63,7 @@ const ChallengeScreen: FC = () => {
     alarms.find(a => a.id === route.params?.alarmId) || alarms[0];
   const rawChallengeType = currentAlarm?.challengeType || 'knife';
 
-  const [challengeType] = useState<ChallengeType>(() => {
+  const [pickedChallengeType] = useState<ChallengeType>(() => {
     if (rawChallengeType === 'mystery') {
       const candidates: ChallengeType[] = [
         'knife',
@@ -79,6 +80,11 @@ const ChallengeScreen: FC = () => {
     return rawChallengeType;
   });
 
+  // A WebView game that cannot load must never leave the user stuck with a ringing alarm:
+  // switch to the always-available Speed Math challenge with a fresh timer.
+  const [gameLoadFailed, setGameLoadFailed] = useState<boolean>(false);
+  const challengeType: ChallengeType = gameLoadFailed ? 'math' : pickedChallengeType;
+
   const [remainingSeconds, setRemainingSeconds] = useState<number>(TOTAL_SECONDS);
   const [challenge] = useState<MathChallenge>(() =>
     generateMathChallenge(),
@@ -86,6 +92,7 @@ const ChallengeScreen: FC = () => {
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const handleEmergencySnoozeRef = useRef<() => void>(() => {});
   // True once the challenge has ended for good (won, snoozed or timed out).
   const finishedRef = useRef<boolean>(false);
   const soundUri = currentAlarm?.soundUri;
@@ -94,6 +101,7 @@ const ChallengeScreen: FC = () => {
   // The alarm stays silent while the player has their 30 seconds to win.
   // Any other way of leaving the screen (back, app switch) brings the sound back.
   useEffect(() => {
+    CrashReporting.breadcrumb('challenge_started', pickedChallengeType);
     AlarmService.pauseAlarmSound();
 
     const appStateSub = AppState.addEventListener('change', nextState => {
@@ -111,7 +119,16 @@ const ChallengeScreen: FC = () => {
         AlarmService.resumeAlarmSound(soundUri, vibrate);
       }
     };
-  }, [soundUri, vibrate]);
+  }, [soundUri, vibrate, pickedChallengeType]);
+
+  // Hardware / gesture back never leaves the challenge silently; it opens the emergency dialog.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleEmergencySnoozeRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     timerRef.current = setInterval(() => {
@@ -128,6 +145,7 @@ const ChallengeScreen: FC = () => {
     if (remainingSeconds > 0 || finishedRef.current) return;
     finishedRef.current = true;
     if (timerRef.current) clearInterval(timerRef.current);
+    CrashReporting.breadcrumb('challenge_failed', 'time_up');
     AlarmService.resumeAlarmSound(soundUri, vibrate);
     navigation.replace(Routes.failure, {
       reason: challengeScreenString.timeUpReason,
@@ -139,6 +157,7 @@ const ChallengeScreen: FC = () => {
     if (finishedRef.current) return;
     finishedRef.current = true;
     if (timerRef.current) clearInterval(timerRef.current);
+    CrashReporting.breadcrumb('challenge_completed', challengeType);
     dispatch(awardWakePoints(50));
     const todayKey = toDateKey();
     dispatch(recordWakeUp(todayKey));
@@ -153,6 +172,13 @@ const ChallengeScreen: FC = () => {
       });
     }, 300);
   };
+
+  const handleGameLoadError = useCallback(() => {
+    if (finishedRef.current) return;
+    CrashReporting.breadcrumb('challenge_game_load_failed', pickedChallengeType);
+    setGameLoadFailed(true);
+    setRemainingSeconds(TOTAL_SECONDS);
+  }, [pickedChallengeType]);
 
   const handleGameFailure = () => {
     Alert.alert(
@@ -186,16 +212,23 @@ const ChallengeScreen: FC = () => {
           text: challengeScreenString.snoozeConfirmBtn,
           style: 'destructive',
           onPress: () => {
+            CrashReporting.breadcrumb('emergency_snooze');
             finishedRef.current = true;
             if (timerRef.current) clearInterval(timerRef.current);
             AlarmService.stopAlarmSound();
             dispatch(applySnoozePenalty(50));
-            navigation.goBack();
+            if (navigation.canGoBack()) {
+              navigation.goBack();
+            } else {
+              navigation.reset({ index: 0, routes: [{ name: Routes.home }] });
+            }
           },
         },
       ],
     );
   };
+
+  handleEmergencySnoozeRef.current = handleEmergencySnooze;
 
   // If Knife Thrower Wake-up Quest
   if (challengeType === 'knife') {
@@ -214,6 +247,7 @@ const ChallengeScreen: FC = () => {
             onSuccess={handleGameSuccess}
             onFailure={handleGameFailure}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>
@@ -237,6 +271,7 @@ const ChallengeScreen: FC = () => {
             onSuccess={handleGameSuccess}
             onFailure={handleGameFailure}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>
@@ -260,6 +295,7 @@ const ChallengeScreen: FC = () => {
             onSuccess={handleGameSuccess}
             onFailure={handleGameFailure}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>
@@ -283,6 +319,7 @@ const ChallengeScreen: FC = () => {
             onSuccess={handleGameSuccess}
             onFailure={handleGameFailure}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>
@@ -305,6 +342,7 @@ const ChallengeScreen: FC = () => {
             isAlarmMode={true}
             onSuccess={handleGameSuccess}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>
@@ -327,6 +365,7 @@ const ChallengeScreen: FC = () => {
             isAlarmMode={true}
             onSuccess={handleGameSuccess}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>
@@ -350,6 +389,7 @@ const ChallengeScreen: FC = () => {
             isAlarmMode={true}
             onSuccess={handleGameSuccess}
             onExit={handleEmergencySnooze}
+            onLoadError={handleGameLoadError}
           />
           <GameTimerBadge remainingSeconds={remainingSeconds} />
         </View>

@@ -62,7 +62,7 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
                     .emit("ON_ALARM_TRIGGERED", params)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            CrashLog.record(e, "emit ON_ALARM_TRIGGERED")
         }
     }
 
@@ -84,6 +84,8 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
         soundUri: String?,
         vibrate: Boolean,
         repeatDays: ReadableArray?,
+        hour: Double,
+        minute: Double,
         promise: Promise
     ) {
         try {
@@ -94,7 +96,10 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
 
             // Persisted so the alarm survives reboots and app kills, and so a repeating alarm
             // can re-arm its next day natively after it fires.
-            val alarm = StoredAlarm(alarmId, triggerTimestamp.toLong(), title, soundUri, vibrate, days)
+            val alarm = StoredAlarm(
+                alarmId, triggerTimestamp.toLong(), title, soundUri, vibrate, days,
+                hour.toInt(), minute.toInt()
+            )
             AlarmStorage.saveAlarm(reactContext, alarm)
 
             if (AlarmScheduler.schedule(reactContext, alarm)) {
@@ -103,6 +108,7 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
                 promise.reject("ERR_SCHEDULE_FAILED", "AlarmManager could not schedule the alarm")
             }
         } catch (e: Exception) {
+            CrashLog.record(e, "scheduleExactAlarm")
             promise.reject("ERR_SCHEDULE_FAILED", e.message, e)
         }
     }
@@ -141,7 +147,11 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
             alarmManager?.cancel(broadcastPendingIntent)
 
             AlarmStorage.removeAlarm(reactContext, alarmId)
-            AlarmReceiver.cancelNotification(reactContext)
+            // Cancelling one alarm must not silence a different alarm that is ringing right now.
+            val ringing = AlarmStorage.getRinging(reactContext)
+            if (ringing == null || ringing.alarmId == alarmId) {
+                AlarmReceiver.dismissAlarm(reactContext)
+            }
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("ERR_CANCEL_FAILED", e.message, e)
@@ -151,8 +161,7 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun stopAlarmSound(promise: Promise) {
         try {
-            AlarmAudioPlayer.stop()
-            AlarmReceiver.cancelNotification(reactContext)
+            AlarmReceiver.dismissAlarm(reactContext)
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("ERR_STOP_SOUND", e.message, e)
@@ -164,7 +173,7 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun pauseAlarmSound(promise: Promise) {
         try {
-            AlarmAudioPlayer.stop()
+            AlarmAudioPlayer.pause()
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("ERR_PAUSE_SOUND", e.message, e)
@@ -174,7 +183,11 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun resumeAlarmSound(soundUri: String?, vibrate: Boolean, promise: Promise) {
         try {
-            AlarmAudioPlayer.start(reactContext, soundUri, vibrate)
+            // Only while an alarm is still active: a late resume must never start a stray ring.
+            val ringing = AlarmStorage.getRinging(reactContext)
+            if (ringing != null) {
+                AlarmAudioPlayer.start(reactContext, soundUri ?: ringing.soundUri, vibrate, ringing.alarmId)
+            }
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("ERR_RESUME_SOUND", e.message, e)
@@ -328,12 +341,7 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun canScheduleExactAlarms(promise: Promise) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val alarmManager = reactContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            promise.resolve(alarmManager?.canScheduleExactAlarms() ?: false)
-        } else {
-            promise.resolve(true)
-        }
+        promise.resolve(AlarmScheduler.canScheduleExact(reactContext))
     }
 
     @ReactMethod
@@ -367,11 +375,21 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
     fun requestIgnoreBatteryOptimization(promise: Promise) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:${reactContext.packageName}")
+                // Opens the battery-optimization list (no special permission needed, unlike the
+                // one-tap ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS dialog, which Google Play restricts).
+                val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                reactContext.startActivity(intent)
+                try {
+                    reactContext.startActivity(intent)
+                } catch (_: Exception) {
+                    reactContext.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${reactContext.packageName}")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
             }
             promise.resolve(true)
         } catch (e: Exception) {
@@ -379,12 +397,15 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    // The alarm the user must still deal with. Null while the challenge is being played (the ring is
+    // paused on purpose) and when nothing is ringing. After the process died mid-ring the stored
+    // state is still there, so the ringing screen comes back.
     @ReactMethod
     fun getInitialAlarm(promise: Promise) {
-        val id = if (AlarmAudioPlayer.isRinging()) pendingAlarmId else null
-        if (id != null) {
+        val ringing = AlarmStorage.getRinging(reactContext)
+        if (ringing != null && !AlarmAudioPlayer.isPaused()) {
             val map = Arguments.createMap().apply {
-                putString("alarmId", id)
+                putString("alarmId", ringing.alarmId)
             }
             promise.resolve(map)
         } else {
@@ -471,16 +492,27 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
         openLockScreenPermissionSettings(promise)
     }
 
+    private fun detectOem(): String {
+        val id = (Build.MANUFACTURER + " " + Build.BRAND).lowercase()
+        return when {
+            id.contains("xiaomi") || id.contains("redmi") || id.contains("poco") -> "xiaomi"
+            id.contains("oppo") || id.contains("realme") -> "oppo"
+            id.contains("vivo") || id.contains("iqoo") -> "vivo"
+            id.contains("samsung") -> "samsung"
+            id.contains("oneplus") -> "oneplus"
+            id.contains("huawei") || id.contains("honor") -> "huawei"
+            else -> "other"
+        }
+    }
+
     @ReactMethod
     fun getDeviceBrand(promise: Promise) {
+        val oem = detectOem()
         val map = Arguments.createMap().apply {
             putString("brand", Build.BRAND)
             putString("manufacturer", Build.MANUFACTURER)
-            val m = Build.MANUFACTURER.lowercase()
-            val b = Build.BRAND.lowercase()
-            val isXiaomi = m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") ||
-                           b.contains("xiaomi") || b.contains("redmi") || b.contains("poco")
-            putBoolean("isXiaomi", isXiaomi)
+            putString("oem", oem)
+            putBoolean("isXiaomi", oem == "xiaomi")
         }
         promise.resolve(map)
     }
@@ -566,28 +598,58 @@ class NativeAlarmModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    private fun componentIntent(pkg: String, cls: String): Intent =
+        Intent().apply {
+            component = android.content.ComponentName(pkg, cls)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    // Opens the vendor's "auto-start / background activity" screen. Vendor activities move between
+    // OS versions, so each brand has several candidates; the first one that opens wins.
     @ReactMethod
     fun openAutoStartSettings(promise: Promise) {
-        try {
-            val intent = Intent().apply {
-                component = android.content.ComponentName(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.autostart.AutoStartManagementActivity"
-                )
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            reactContext.startActivity(intent)
-            promise.resolve(true)
-        } catch (_: Exception) {
+        val candidates: List<Intent> = when (detectOem()) {
+            "xiaomi" -> listOf(
+                componentIntent("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+                Intent("miui.intent.action.OP_AUTO_START").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            "oppo", "oneplus" -> listOf(
+                componentIntent("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+                componentIntent("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+                componentIntent("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+                componentIntent("com.coloros.oppoguardelf", "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity")
+            )
+            "vivo" -> listOf(
+                componentIntent("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+                componentIntent("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+                componentIntent("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")
+            )
+            "samsung" -> listOf(
+                componentIntent("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
+                componentIntent("com.samsung.android.sm_cn", "com.samsung.android.sm.ui.battery.BatteryActivity")
+            )
+            "huawei" -> listOf(
+                componentIntent("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+                componentIntent("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")
+            )
+            else -> emptyList()
+        }
+        for (intent in candidates) {
             try {
-                val intent = Intent("miui.intent.action.OP_AUTO_START").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
                 reactContext.startActivity(intent)
                 promise.resolve(true)
-            } catch (e: Exception) {
-                openLockScreenPermissionSettings(promise)
+                return
+            } catch (_: Exception) {
             }
+        }
+        // No vendor screen found: the battery-optimization list is the next best place.
+        try {
+            reactContext.startActivity(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            promise.resolve(true)
+        } catch (_: Exception) {
+            openLockScreenPermissionSettings(promise)
         }
     }
 
