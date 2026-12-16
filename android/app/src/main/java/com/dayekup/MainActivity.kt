@@ -1,13 +1,14 @@
 package com.dayekup
 
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.view.WindowManager
 import com.dayekup.alarm.AlarmAudioPlayer
-import com.dayekup.alarm.AlarmReceiver
+import com.dayekup.alarm.AlarmRingService
+import com.dayekup.alarm.AlarmStorage
+import com.dayekup.alarm.AlarmWakeLocks
+import com.dayekup.alarm.CrashLog
 import com.dayekup.alarm.NativeAlarmModule
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -23,6 +24,7 @@ class MainActivity : ReactActivity() {
     super.onCreate(savedInstanceState)
     setupLockScreenFlags()
     handleAlarmIntent(intent)
+    resumeRingIfProcessWasKilled()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -80,30 +82,39 @@ class MainActivity : ReactActivity() {
       val soundUri = intent.getStringExtra("ALARM_SOUND_URI")
       val vibrate = intent.getBooleanExtra("ALARM_VIBRATE", true)
 
-      // Acquire hardware screen wake lock to ensure display turns on from sleep
-      try {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        @Suppress("DEPRECATION")
-        val screenWakeLock = powerManager?.newWakeLock(
-          PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-          PowerManager.ACQUIRE_CAUSES_WAKEUP or
-          PowerManager.ON_AFTER_RELEASE,
-          "Dayekup:MainActivityScreenWakeLock"
-        )
-        screenWakeLock?.acquire(60_000)
-      } catch (_: Exception) {}
+      // The screen is already turned on by the window flags; one shared, time-limited wake lock
+      // covers the moment before the window shows.
+      AlarmWakeLocks.acquireScreen(this, 30_000)
 
-      // 1. Start audio and vibration immediately
-      if (!AlarmAudioPlayer.isRinging()) {
-        AlarmAudioPlayer.start(this, soundUri, vibrate)
+      // Only an alarm that is still active may (re)start sound: opening a stale notification after
+      // the alarm was finished must not ring again.
+      if (AlarmStorage.getRinging(this) != null &&
+          !AlarmAudioPlayer.isRinging() && !AlarmAudioPlayer.isPaused()) {
+        AlarmAudioPlayer.start(this, soundUri, vibrate, alarmId)
       }
 
-      // 2. Post high-priority alarm notification
-      AlarmReceiver.showAlarmNotification(this, alarmId, alarmTitle, soundUri, vibrate)
-
-      // 3. Inform React Native
       NativeAlarmModule.setPendingAlarmLaunch(alarmId)
       NativeAlarmModule.emitAlarmTrigger(alarmId, alarmTitle)
+    }
+  }
+
+  // The process can die while an alarm is ringing (memory pressure, OEM cleaner). Opening the app
+  // afterwards must bring the ring back, not leave the user on a silent home screen.
+  private fun resumeRingIfProcessWasKilled() {
+    val ringing = AlarmStorage.getRinging(this) ?: return
+    if (AlarmAudioPlayer.isRinging() || AlarmAudioPlayer.isPaused()) return
+    try {
+      startForegroundService(
+        Intent(this, AlarmRingService::class.java).apply {
+          putExtra("ALARM_ID", ringing.alarmId)
+          putExtra("ALARM_TITLE", ringing.title)
+          putExtra("ALARM_SOUND_URI", ringing.soundUri)
+          putExtra("ALARM_VIBRATE", ringing.vibrate)
+        }
+      )
+    } catch (e: Exception) {
+      CrashLog.record(e, "resume ring after process death")
+      AlarmAudioPlayer.start(this, ringing.soundUri, ringing.vibrate, ringing.alarmId)
     }
   }
 

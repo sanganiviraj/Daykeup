@@ -4,12 +4,18 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import java.util.Calendar
 
 // Arms alarms with AlarmManager and works out the next day of a repeating alarm, so the
 // following alarm is already registered by the time one fires, with or without the app running.
 object AlarmScheduler {
+
+    // False on Android 12/12L when the user revoked "Alarms & reminders". setAlarmClock() is exempt
+    // from that restriction, but the UI should still tell the user because the system may kill the app.
+    fun canScheduleExact(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return true
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return alarmManager.canScheduleExactAlarms()
+    }
 
     fun schedule(context: Context, alarm: StoredAlarm): Boolean {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
@@ -22,11 +28,7 @@ object AlarmScheduler {
             putExtra("ALARM_VIBRATE", alarm.vibrate)
         }
 
-        val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
         // The alarm fires a broadcast to AlarmReceiver, which starts a foreground service for the
         // sound. Launching an Activity directly is blocked by OEMs when the app is in the
@@ -46,31 +48,28 @@ object AlarmScheduler {
                 AlarmManager.AlarmClockInfo(alarm.triggerTime, showIntent),
                 triggerIntent
             )
+            CrashLog.log("alarm scheduled")
             true
         } catch (e: Exception) {
-            e.printStackTrace()
+            CrashLog.record(e, "setAlarmClock failed")
             false
         }
     }
 
     // Next trigger strictly after [now] on one of [repeatDays] (0 = Mon ... 6 = Sun),
     // keeping the same wall-clock time. Null for one-time alarms.
-    fun nextRepeatTrigger(previousTrigger: Long, repeatDays: List<Int>, now: Long): Long? {
-        if (repeatDays.isEmpty()) return null
-        val cal = Calendar.getInstance().apply { timeInMillis = previousTrigger }
-        for (i in 0 until 370) {
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-            val dayekupDay = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
-            if (cal.timeInMillis > now && repeatDays.contains(dayekupDay)) {
-                return cal.timeInMillis
-            }
-        }
-        return null
-    }
+    fun nextRepeatTrigger(
+        previousTrigger: Long,
+        repeatDays: List<Int>,
+        now: Long,
+        hour: Int = -1,
+        minute: Int = -1
+    ): Long? = AlarmTime.nextRepeatTrigger(previousTrigger, repeatDays, now, hour, minute)
 
     // Re-arms the following occurrence of a repeating alarm and stores it.
     fun rearmRepeating(context: Context, alarm: StoredAlarm, now: Long = System.currentTimeMillis()): Boolean {
-        val next = nextRepeatTrigger(alarm.triggerTime, alarm.repeatDays, now) ?: return false
+        val next = nextRepeatTrigger(alarm.triggerTime, alarm.repeatDays, now, alarm.hour, alarm.minute)
+            ?: return false
         val updated = alarm.copy(triggerTime = next)
         AlarmStorage.saveAlarm(context, updated)
         return schedule(context, updated)

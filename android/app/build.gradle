@@ -2,6 +2,17 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+// Firebase Crashlytics (crash reports + readable stack traces via mapping upload). Needs
+// android/app/google-services.json from the Firebase console (gitignored, see docs/firebase-setup.md).
+// Without it the plugins are skipped and Crashlytics stays inactive, but the build still works.
+def googleServicesFile = file("google-services.json")
+if (googleServicesFile.exists()) {
+    apply plugin: "com.google.gms.google-services"
+    apply plugin: "com.google.firebase.crashlytics"
+} else {
+    logger.warn("WARNING: android/app/google-services.json not found: Crashlytics is disabled in this build. See docs/firebase-setup.md.")
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -55,9 +66,29 @@ react {
 }
 
 /**
- * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ * Run R8/Proguard on release builds to minify the Java bytecode and shrink resources.
+ * Keep rules live in proguard-rules.pro.
  */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
+
+/**
+ * Release signing values come from android/keystore.properties (gitignored):
+ *   storeFile, storePassword, keyAlias, keyPassword
+ * storeFile is resolved relative to android/app/. When the file or any value is missing the
+ * release build is left UNSIGNED (never signed with the debug key).
+ */
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def releaseSigningReady = ["storeFile", "storePassword", "keyAlias", "keyPassword"].every {
+    !(keystoreProperties.getProperty(it) ?: "").trim().isEmpty()
+} && file(keystoreProperties.getProperty("storeFile")).exists()
+if (!releaseSigningReady) {
+    logger.warn("WARNING: android/keystore.properties is missing or incomplete, or its storeFile does not exist. " +
+        "The release build will be UNSIGNED and cannot be installed or uploaded to Google Play.")
+}
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -82,8 +113,9 @@ android {
         applicationId "com.dayekup"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // One place to bump a release: DAYEKUP_VERSION_CODE / DAYEKUP_VERSION_NAME in gradle.properties.
+        versionCode DAYEKUP_VERSION_CODE.toInteger()
+        versionName DAYEKUP_VERSION_NAME
     }
     signingConfigs {
         debug {
@@ -92,22 +124,41 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (releaseSigningReady) {
+            release {
+                storeFile file(keystoreProperties.getProperty("storeFile"))
+                storePassword keystoreProperties.getProperty("storePassword")
+                keyAlias keystoreProperties.getProperty("keyAlias")
+                keyPassword keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled enableProguardInReleaseBuilds
+            shrinkResources enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
 }
 
+// Same Firebase BoM version as @react-native-firebase, so native logging and the JS module share one SDK.
+def firebaseBomVersion = new groovy.json.JsonSlurper()
+    .parse(file("../../node_modules/@react-native-firebase/app/package.json"))
+    .sdkVersions.android.firebase
+
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+
+    implementation(platform("com.google.firebase:firebase-bom:${firebaseBomVersion}"))
+    implementation("com.google.firebase:firebase-crashlytics")
+
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 

@@ -1,5 +1,17 @@
-import { Linking, NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import {
+  Alert,
+  Linking,
+  NativeModules,
+  PermissionsAndroid,
+  Platform,
+} from 'react-native';
+import { alarmScheduleString } from '../constants';
+import { CrashReporting } from './CrashReporting';
 import { AlarmItem } from '../types';
+import {
+  calculateNextTriggerTimestamp,
+  to24Hour,
+} from '../utils/AlarmTime';
 
 export type AlarmPermissionKey =
   | 'notifications'
@@ -9,6 +21,22 @@ export type AlarmPermissionKey =
   | 'battery';
 
 export type AlarmPermissionStatus = Record<AlarmPermissionKey, boolean>;
+
+export type DeviceOem =
+  | 'xiaomi'
+  | 'oppo'
+  | 'vivo'
+  | 'samsung'
+  | 'oneplus'
+  | 'huawei'
+  | 'other';
+
+export interface DeviceBrandInfo {
+  brand: string;
+  manufacturer: string;
+  oem: DeviceOem;
+  isXiaomi: boolean;
+}
 
 export interface SoundPickerResult {
   uri: string;
@@ -34,7 +62,7 @@ export interface IPlatformAlarmService {
   openOEMSettings(): Promise<boolean>;
   openLockScreenPermissionSettings(): Promise<boolean>;
   openAutoStartSettings(): Promise<boolean>;
-  getDeviceBrand(): Promise<{ brand: string; manufacturer: string; isXiaomi: boolean }>;
+  getDeviceBrand(): Promise<DeviceBrandInfo>;
   hasPromptedLockScreen(): Promise<boolean>;
   markPromptedLockScreen(): Promise<boolean>;
   hasCompletedOnboarding(): Promise<boolean>;
@@ -43,44 +71,7 @@ export interface IPlatformAlarmService {
   getAllSavedAlarms(): Promise<AlarmItem[]>;
 }
 
-export function calculateNextTriggerTimestamp(
-  alarm: AlarmItem,
-  fromDate: Date = new Date(),
-): number {
-  let targetHour = parseInt(alarm.hour, 10);
-  const targetMinute = parseInt(alarm.minute, 10);
-
-  // Convert 12h to 24h
-  if (alarm.period === 'PM' && targetHour < 12) {
-    targetHour += 12;
-  } else if (alarm.period === 'AM' && targetHour === 12) {
-    targetHour = 0;
-  }
-
-  const targetDate = new Date(fromDate.getTime());
-  targetDate.setHours(targetHour, targetMinute, 0, 0);
-
-  // If the time already passed today, advance by at least 1 day
-  if (targetDate.getTime() <= fromDate.getTime()) {
-    targetDate.setDate(targetDate.getDate() + 1);
-  }
-
-  // Handle repeat days: 0: Mon, 1: Tue, 2: Wed, 3: Thu, 4: Fri, 5: Sat, 6: Sun
-  if (alarm.repeatDays && alarm.repeatDays.length > 0 && alarm.repeatDays.length < 7) {
-    // Convert JS day (0: Sun, 1: Mon, ..., 6: Sat) to Dayekup day (0: Mon, ..., 6: Sun)
-    for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
-      const candidateDate = new Date(targetDate.getTime() + dayOffset * 24 * 60 * 60 * 1000);
-      const jsDay = candidateDate.getDay();
-      const dayekupDay = jsDay === 0 ? 6 : jsDay - 1;
-
-      if (alarm.repeatDays.includes(dayekupDay)) {
-        return candidateDate.getTime();
-      }
-    }
-  }
-
-  return targetDate.getTime();
-}
+export { calculateNextTriggerTimestamp };
 
 class AndroidAlarmService implements IPlatformAlarmService {
   private get nativeModule() {
@@ -92,6 +83,8 @@ class AndroidAlarmService implements IPlatformAlarmService {
     const title = alarm.label || alarm.title || 'Dayekup Wake Up';
     const soundUri = alarm.soundUri || null;
     const vibrate = alarm.vibrationEnabled !== false;
+    const hour24 = to24Hour(parseInt(alarm.hour, 10), alarm.period);
+    const minute = parseInt(alarm.minute, 10);
 
     try {
       if (this.nativeModule?.scheduleExactAlarm) {
@@ -102,14 +95,14 @@ class AndroidAlarmService implements IPlatformAlarmService {
           soundUri,
           vibrate,
           alarm.repeatDays ?? [],
+          hour24,
+          minute,
         );
-        console.log(
-          `[AndroidAlarmService] Scheduled native exact alarm ${alarm.id} at timestamp ${triggerTimestamp} (${alarm.hour}:${alarm.minute} ${alarm.period}), sound: ${alarm.soundTitle || 'default'}, vibrate: ${vibrate}`,
-        );
+        CrashReporting.breadcrumb('alarm_scheduled');
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to schedule native alarm:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to schedule native alarm:', e);
     }
     return false;
   }
@@ -122,7 +115,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to cancel native alarm:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to cancel native alarm:', e);
     }
     return false;
   }
@@ -143,11 +136,13 @@ class AndroidAlarmService implements IPlatformAlarmService {
           soundUri || null,
           vibrate,
           [],
+          -1,
+          -1,
         );
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to trigger immediate alarm:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to trigger immediate alarm:', e);
     }
     return false;
   }
@@ -159,7 +154,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to stop alarm sound:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to stop alarm sound:', e);
     }
     return false;
   }
@@ -171,7 +166,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to pause alarm sound:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to pause alarm sound:', e);
     }
     return false;
   }
@@ -183,7 +178,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to resume alarm sound:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to resume alarm sound:', e);
     }
     return false;
   }
@@ -200,7 +195,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         }
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to pick ringtone:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to pick ringtone:', e);
     }
     return null;
   }
@@ -217,7 +212,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         }
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to pick audio file:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to pick audio file:', e);
     }
     return null;
   }
@@ -229,7 +224,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to play preview sound:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to play preview sound:', e);
     }
     return false;
   }
@@ -241,7 +236,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to stop preview sound:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to stop preview sound:', e);
     }
     return false;
   }
@@ -253,7 +248,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] Failed to clear initial alarm:', e);
+      CrashReporting.recordError('[AndroidAlarmService] Failed to clear initial alarm:', e);
     }
     return false;
   }
@@ -264,7 +259,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return await this.nativeModule.canDrawOverlays();
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] canDrawOverlays error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] canDrawOverlays error:', e);
     }
     return true;
   }
@@ -276,7 +271,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] requestOverlayPermission error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] requestOverlayPermission error:', e);
     }
     return false;
   }
@@ -287,7 +282,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return await this.nativeModule.canUseFullScreenIntent();
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] canUseFullScreenIntent error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] canUseFullScreenIntent error:', e);
     }
     return true;
   }
@@ -299,7 +294,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] requestFullScreenIntentPermission error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] requestFullScreenIntentPermission error:', e);
     }
     return false;
   }
@@ -311,7 +306,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] openOEMSettings error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] openOEMSettings error:', e);
     }
     return false;
   }
@@ -323,7 +318,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] openLockScreenPermissionSettings error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] openLockScreenPermissionSettings error:', e);
     }
     return false;
   }
@@ -335,25 +330,26 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] openAutoStartSettings error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] openAutoStartSettings error:', e);
     }
     return false;
   }
 
-  async getDeviceBrand(): Promise<{ brand: string; manufacturer: string; isXiaomi: boolean }> {
+  async getDeviceBrand(): Promise<DeviceBrandInfo> {
     try {
       if (this.nativeModule?.getDeviceBrand) {
         const info = await this.nativeModule.getDeviceBrand();
         return {
           brand: info?.brand || 'unknown',
           manufacturer: info?.manufacturer || 'unknown',
+          oem: (info?.oem as DeviceOem) || (info?.isXiaomi ? 'xiaomi' : 'other'),
           isXiaomi: Boolean(info?.isXiaomi),
         };
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] getDeviceBrand error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] getDeviceBrand error:', e);
     }
-    return { brand: 'unknown', manufacturer: 'unknown', isXiaomi: false };
+    return { brand: 'unknown', manufacturer: 'unknown', oem: 'other', isXiaomi: false };
   }
 
   async hasPromptedLockScreen(): Promise<boolean> {
@@ -362,7 +358,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return await this.nativeModule.hasPromptedLockScreen();
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] hasPromptedLockScreen error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] hasPromptedLockScreen error:', e);
     }
     return false;
   }
@@ -374,7 +370,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] markPromptedLockScreen error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] markPromptedLockScreen error:', e);
     }
     return false;
   }
@@ -385,7 +381,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return await this.nativeModule.hasCompletedOnboarding();
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] hasCompletedOnboarding error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] hasCompletedOnboarding error:', e);
     }
     return false;
   }
@@ -397,7 +393,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] markOnboardingCompleted error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] markOnboardingCompleted error:', e);
     }
     return false;
   }
@@ -409,7 +405,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         return true;
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] saveAllAlarms error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] saveAllAlarms error:', e);
     }
     return false;
   }
@@ -426,7 +422,7 @@ class AndroidAlarmService implements IPlatformAlarmService {
         }
       }
     } catch (e) {
-      console.warn('[AndroidAlarmService] getAllSavedAlarms error:', e);
+      CrashReporting.recordError('[AndroidAlarmService] getAllSavedAlarms error:', e);
     }
     return [];
   }
@@ -510,8 +506,8 @@ class IOSAlarmService implements IPlatformAlarmService {
     return true;
   }
 
-  async getDeviceBrand(): Promise<{ brand: string; manufacturer: string; isXiaomi: boolean }> {
-    return { brand: 'apple', manufacturer: 'apple', isXiaomi: false };
+  async getDeviceBrand(): Promise<DeviceBrandInfo> {
+    return { brand: 'apple', manufacturer: 'apple', oem: 'other', isXiaomi: false };
   }
 
   async hasPromptedLockScreen(): Promise<boolean> {
@@ -555,8 +551,84 @@ class AlarmManagerService {
         : new IOSAlarmService();
   }
 
+  private scheduleAlertOpen = false;
+
+  // One alert at a time, so rescheduling several alarms never stacks dialogs.
+  private showAlert(
+    title: string,
+    message: string,
+    action?: { label: string; onPress: () => void },
+  ): void {
+    if (this.scheduleAlertOpen) {
+      return;
+    }
+    this.scheduleAlertOpen = true;
+    const release = () => {
+      this.scheduleAlertOpen = false;
+    };
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: alarmScheduleString.dismissBtn, style: 'cancel', onPress: release },
+        ...(action
+          ? [
+              {
+                text: action.label,
+                onPress: () => {
+                  release();
+                  action.onPress();
+                },
+              },
+            ]
+          : []),
+      ],
+      { onDismiss: release },
+    );
+  }
+
+  /**
+   * Schedules an alarm. A failure is never silent: the user is told the alarm will NOT ring.
+   */
   public async schedule(alarm: AlarmItem): Promise<boolean> {
-    return this.platformService.scheduleAlarm(alarm);
+    const scheduled = await this.platformService.scheduleAlarm(alarm);
+    if (!scheduled && Platform.OS === 'android') {
+      CrashReporting.breadcrumb('alarm_schedule_failed');
+      this.showAlert(
+        alarmScheduleString.failedTitle,
+        alarmScheduleString.failedMessage,
+      );
+    }
+    return scheduled;
+  }
+
+  /**
+   * Warns when "Alarms & reminders" access was revoked (Android 12/12L), because the system may
+   * then drop alarms. Called when the app comes back to the foreground.
+   */
+  public async warnIfExactAlarmDenied(): Promise<boolean> {
+    if (Platform.OS !== 'android') {
+      return false;
+    }
+    try {
+      const canExact = await NativeModules.NativeAlarmModule?.canScheduleExactAlarms?.();
+      if (canExact === false) {
+        this.showAlert(
+          alarmScheduleString.exactDeniedTitle,
+          alarmScheduleString.exactDeniedMessage,
+          {
+            label: alarmScheduleString.openSettingsBtn,
+            onPress: () => {
+              this.requestPermission('exactAlarm');
+            },
+          },
+        );
+        return true;
+      }
+    } catch (e) {
+      CrashReporting.recordError('[AlarmService] warnIfExactAlarmDenied error:', e);
+    }
+    return false;
   }
 
   public async cancel(alarmId: string): Promise<boolean> {
@@ -631,7 +703,7 @@ class AlarmManagerService {
     return this.platformService.openAutoStartSettings();
   }
 
-  public async getDeviceBrand(): Promise<{ brand: string; manufacturer: string; isXiaomi: boolean }> {
+  public async getDeviceBrand(): Promise<DeviceBrandInfo> {
     return this.platformService.getDeviceBrand();
   }
 
@@ -715,13 +787,24 @@ class AlarmManagerService {
         }
       }
     } catch (e) {
-      console.warn('[AlarmService] Permission request exception:', e);
+      CrashReporting.recordError('[AlarmService] Permission request exception:', e);
     }
   }
 
   /**
    * Reports which of the permissions the alarm needs in order to ring reliably are granted.
    */
+  private reportedDenied = new Set<AlarmPermissionKey>();
+
+  private reportDenied(status: AlarmPermissionStatus): void {
+    (Object.keys(status) as AlarmPermissionKey[]).forEach(key => {
+      if (!status[key] && !this.reportedDenied.has(key)) {
+        this.reportedDenied.add(key);
+        CrashReporting.breadcrumb('permission_denied', key);
+      }
+    });
+  }
+
   public async getPermissionStatus(): Promise<AlarmPermissionStatus> {
     const granted: AlarmPermissionStatus = {
       notifications: true,
@@ -754,8 +837,9 @@ class AlarmManagerService {
         granted.battery = await nativeModule.checkBatteryOptimization();
       }
     } catch (e) {
-      console.warn('[AlarmService] getPermissionStatus error:', e);
+      CrashReporting.recordError('[AlarmService] getPermissionStatus error:', e);
     }
+    this.reportDenied(granted);
     return granted;
   }
 
@@ -793,7 +877,7 @@ class AlarmManagerService {
           break;
       }
     } catch (e) {
-      console.warn('[AlarmService] requestPermission error:', e);
+      CrashReporting.recordError('[AlarmService] requestPermission error:', e);
     }
   }
 
@@ -810,7 +894,7 @@ class AlarmManagerService {
       this.hasPromptedLockScreen(),
     ]);
     const allGranted = Object.values(status).every(Boolean);
-    return !allGranted || (Boolean(brandInfo?.isXiaomi) && !prompted);
+    return !allGranted || ((brandInfo?.oem ?? 'other') !== 'other' && !prompted);
   }
 
   /**
@@ -825,7 +909,7 @@ class AlarmManagerService {
         return data?.alarmId || null;
       }
     } catch (e) {
-      console.warn('[AlarmService] getInitialAlarm error:', e);
+      CrashReporting.recordError('[AlarmService] getInitialAlarm error:', e);
     }
     return null;
   }

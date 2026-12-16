@@ -16,12 +16,18 @@ import {
   SafeAreaContainer,
 } from '../../components';
 import { AppIconName } from '../../components/app-icon/AppIcon';
-import { Routes, permissionsString } from '../../constants';
+import {
+  Routes,
+  permissionsOemString,
+  permissionsOemSubtitle,
+  permissionsString,
+} from '../../constants';
 import { Colors } from '../../theme/Colors';
 import {
   AlarmPermissionKey,
   AlarmPermissionStatus,
   AlarmService,
+  DeviceOem,
 } from '../../services';
 import { RootStackParamList } from '../../types';
 import { styles } from './PermissionsScreenStyles';
@@ -159,7 +165,7 @@ const PermissionsScreen: FC = () => {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [status, setStatus] = useState<AlarmPermissionStatus | null>(null);
-  const [isXiaomi, setIsXiaomi] = useState<boolean>(false);
+  const [oem, setOem] = useState<DeviceOem>('other');
   const [steps, setSteps] = useState<Record<ManualKey, ManualStep>>({
     lockScreen: 'idle',
     autostart: 'idle',
@@ -171,7 +177,7 @@ const PermissionsScreen: FC = () => {
       AlarmService.getDeviceBrand(),
     ]);
     setStatus(nextStatus);
-    setIsXiaomi(Boolean(brandInfo?.isXiaomi));
+    setOem(brandInfo?.oem ?? 'other');
   }, []);
 
   // Permissions are granted on system screens, so re-check whenever the user comes back.
@@ -224,9 +230,12 @@ const PermissionsScreen: FC = () => {
     () => !!status && Object.values(status).every(Boolean),
     [status],
   );
+  const oemCopy = oem === 'other' ? null : permissionsOemString[oem];
+  const hasLockScreenStep = Boolean(oemCopy?.lockScreenTitle);
   const manualDone =
-    !isXiaomi ||
-    (steps.lockScreen === 'confirmed' && steps.autostart === 'confirmed');
+    !oemCopy ||
+    (steps.autostart === 'confirmed' &&
+      (!hasLockScreenStep || steps.lockScreen === 'confirmed'));
   const canContinue = allGranted && manualDone;
 
   const handleContinue = useCallback(async () => {
@@ -251,8 +260,10 @@ const PermissionsScreen: FC = () => {
         </View>
         <AppText style={styles.title}>{permissionsString.title}</AppText>
         <AppText style={styles.subtitle}>
-          {isXiaomi
-            ? permissionsString.subtitleXiaomi
+          {oemCopy
+            ? oem === 'xiaomi'
+              ? permissionsString.subtitleXiaomi
+              : permissionsOemSubtitle
             : permissionsString.subtitle}
         </AppText>
 
@@ -269,18 +280,17 @@ const PermissionsScreen: FC = () => {
           />
         ))}
 
-        {isXiaomi ? (
+        {oemCopy ? (
           <>
             <AppText style={styles.sectionTitle}>
-              {permissionsString.xiaomiSection.toUpperCase()}
+              {oemCopy.section.toUpperCase()}
             </AppText>
-            <AppText style={styles.sectionHint}>
-              {permissionsString.xiaomiHint}
-            </AppText>
+            <AppText style={styles.sectionHint}>{oemCopy.hint}</AppText>
+            {hasLockScreenStep ? (
             <PermissionRow
               icon="hand"
-              title={permissionsString.lockScreenTitle}
-              description={permissionsString.lockScreenDesc}
+              title={oemCopy.lockScreenTitle ?? ''}
+              description={oemCopy.lockScreenDesc ?? ''}
               done={steps.lockScreen === 'confirmed'}
               actionLabel={
                 steps.lockScreen === 'opened'
@@ -300,10 +310,11 @@ const PermissionsScreen: FC = () => {
               }
               onSecondaryPress={handleOpenLockScreen}
             />
+            ) : null}
             <PermissionRow
               icon="play"
-              title={permissionsString.autostartTitle}
-              description={permissionsString.autostartDesc}
+              title={oemCopy.autostartTitle}
+              description={oemCopy.autostartDesc}
               done={steps.autostart === 'confirmed'}
               actionLabel={
                 steps.autostart === 'opened'

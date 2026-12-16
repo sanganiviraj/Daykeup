@@ -1,23 +1,35 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Network -->
+    <!-- Network: only used by Firebase Crashlytics crash reports (the app has no other network code) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Exact Alarm & Wakeup Scheduling -->
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Exact alarms: USE_EXACT_ALARM is auto-granted on Android 13+ for alarm clock apps;
+         SCHEDULE_EXACT_ALARM covers Android 12/12L, where the user can still revoke it. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+
+    <!-- Re-arm alarms after reboot / app update -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Keep the CPU awake while an alarm rings, vibrate -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Alarm notification and lock-screen full-screen alarm -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <!-- Foreground service that plays the alarm sound -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
+    <!-- react-native-fs adds legacy storage permissions; the app only touches its private storage. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+
+    <!-- "Display over other apps": lets the alarm screen open from the background (Android 10+) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
 
     <application
       android:name=".MainApplication"
@@ -44,9 +56,10 @@
         </intent-filter>
       </activity>
 
-      <!-- Exact Alarm BroadcastReceiver -->
+      <!-- Exact Alarm BroadcastReceiver. directBootAware: rings after a reboot before the first unlock -->
       <receiver
         android:name=".alarm.AlarmReceiver"
+        android:directBootAware="true"
         android:exported="false">
         <intent-filter>
           <action android:name="com.dayekup.ACTION_ALARM_TRIGGER" />
@@ -56,17 +69,33 @@
       <!-- Keeps the alarm sound playing when the app is in the background or killed -->
       <service
         android:name=".alarm.AlarmRingService"
+        android:directBootAware="true"
         android:exported="false"
         android:foregroundServiceType="mediaPlayback" />
 
-      <!-- Re-schedule alarms after device reboot -->
+      <!-- Re-schedule alarms after device reboot (also before first unlock) or app update -->
       <receiver
         android:name=".alarm.BootReceiver"
+        android:directBootAware="true"
         android:exported="true">
         <intent-filter>
+          <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
           <action android:name="android.intent.action.BOOT_COMPLETED" />
           <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
           <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        </intent-filter>
+      </receiver>
+
+      <!-- Re-arm alarms when the clock, date or timezone changes, or exact-alarm access is granted again -->
+      <receiver
+        android:name=".alarm.ClockChangeReceiver"
+        android:directBootAware="true"
+        android:exported="false">
+        <intent-filter>
+          <action android:name="android.intent.action.TIME_SET" />
+          <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+          <action android:name="android.intent.action.DATE_CHANGED" />
+          <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
         </intent-filter>
       </receiver>
     </application>

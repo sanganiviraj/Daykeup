@@ -20,6 +20,8 @@ export interface StackTowerGameProps {
   onFailure?: () => void;
   onExit?: () => void;
   isAlarmMode?: boolean;
+  // Called when the WebView fails to load or its renderer dies (the alarm falls back to math).
+  onLoadError?: () => void;
 }
 
 const StackTowerGame: FC<StackTowerGameProps> = ({
@@ -28,6 +30,7 @@ const StackTowerGame: FC<StackTowerGameProps> = ({
   onFailure,
   onExit,
   isAlarmMode = false,
+  onLoadError,
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [gameOver, setGameOver] = useState<boolean>(false);
@@ -105,6 +108,8 @@ const StackTowerGame: FC<StackTowerGameProps> = ({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         onMessage={handleMessage}
+        onError={() => onLoadError?.()}
+        onRenderProcessGone={() => onLoadError?.()}
       />
 
       {/* Game Over Modal */}

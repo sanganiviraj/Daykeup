@@ -22,6 +22,8 @@ export interface KnifeThrowerGameProps {
   onFailure?: () => void;
   onExit?: () => void;
   isAlarmMode?: boolean;
+  // Called when the WebView fails to load or its renderer dies (the alarm falls back to math).
+  onLoadError?: () => void;
 }
 
 const KnifeThrowerGame: FC<KnifeThrowerGameProps> = ({
@@ -30,6 +32,7 @@ const KnifeThrowerGame: FC<KnifeThrowerGameProps> = ({
   onFailure,
   onExit,
   isAlarmMode = false,
+  onLoadError,
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [gameOver, setGameOver] = useState<boolean>(false);
@@ -100,6 +103,8 @@ const KnifeThrowerGame: FC<KnifeThrowerGameProps> = ({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         onMessage={handleMessage}
+        onError={() => onLoadError?.()}
+        onRenderProcessGone={() => onLoadError?.()}
       />
 
       {/* Game Over Modal Overlay */}

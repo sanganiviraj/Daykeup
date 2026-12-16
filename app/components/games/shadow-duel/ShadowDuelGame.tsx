@@ -15,6 +15,8 @@ export interface ShadowDuelGameProps {
   onSuccess?: (stats: { hp: number; combo: number }) => void;
   onExit?: () => void;
   isAlarmMode?: boolean;
+  // Called when the WebView fails to load or its renderer dies (the alarm falls back to math).
+  onLoadError?: () => void;
 }
 
 const ShadowDuelGame: FC<ShadowDuelGameProps> = ({
@@ -22,6 +24,7 @@ const ShadowDuelGame: FC<ShadowDuelGameProps> = ({
   onSuccess,
   onExit,
   isAlarmMode = false,
+  onLoadError,
 }) => {
   const webViewRef = useRef<WebView>(null);
   const [stageCleared, setStageCleared] = useState<boolean>(false);
@@ -95,6 +98,8 @@ const ShadowDuelGame: FC<ShadowDuelGameProps> = ({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         onMessage={handleMessage}
+        onError={() => onLoadError?.()}
+        onRenderProcessGone={() => onLoadError?.()}
       />
 
       {stageCleared && (

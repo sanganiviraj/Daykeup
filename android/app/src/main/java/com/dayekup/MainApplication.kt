@@ -1,6 +1,7 @@
 package com.dayekup
 
 import android.app.Application
+import com.dayekup.alarm.CrashLog
 import com.dayekup.alarm.NativeAlarmPackage
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
@@ -22,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    CrashLog.init(this)
     loadReactNative(this)
   }
 }

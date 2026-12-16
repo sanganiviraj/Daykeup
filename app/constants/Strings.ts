@@ -441,3 +441,80 @@ export const permissionsString = Object.freeze({
   autostartTitle: 'Autostart',
   autostartDesc: 'Keeps the alarm working after you swipe Dayekup away from Recents.',
 });
+
+export const alarmScheduleString = Object.freeze({
+  failedTitle: 'Alarm not set',
+  failedMessage:
+    'Your phone refused to schedule this alarm, so it will NOT ring. Check the permissions in Settings and save the alarm again.',
+  exactDeniedTitle: 'Alarms & reminders is off',
+  exactDeniedMessage:
+    'Android has turned off "Alarms & reminders" for Dayekup. Your alarms may not ring on time. Turn it back on.',
+  openSettingsBtn: 'Open settings',
+  dismissBtn: 'Not now',
+});
+
+export interface OemPermissionCopy {
+  section: string;
+  hint: string;
+  autostartTitle: string;
+  autostartDesc: string;
+  lockScreenTitle?: string;
+  lockScreenDesc?: string;
+}
+
+// Brand-specific background-killer steps shown on the permissions screen, keyed by DeviceOem.
+export const permissionsOemString: Readonly<
+  Record<'xiaomi' | 'oppo' | 'vivo' | 'samsung' | 'oneplus' | 'huawei', OemPermissionCopy>
+> = Object.freeze({
+  xiaomi: {
+    section: 'Xiaomi / Redmi / POCO steps',
+    hint: 'Xiaomi stops background apps. Tap Open, switch Dayekup ON, come back and tap "I turned it on". Also set Battery saver to "No restrictions" for Dayekup.',
+    autostartTitle: 'Autostart',
+    autostartDesc:
+      'Turn Dayekup ON. Without it your alarm can be silenced when you swipe the app away from Recents.',
+    lockScreenTitle: 'Lock screen & pop-up windows',
+    lockScreenDesc:
+      'Turn on "Show on Lock screen" and "Display pop-up windows while running in the background".',
+  },
+  oppo: {
+    section: 'Oppo / Realme steps',
+    hint: 'ColorOS freezes background apps. Tap Open, allow Dayekup, come back and tap "I turned it on".',
+    autostartTitle: 'Auto-launch & background activity',
+    autostartDesc:
+      'Turn Dayekup ON under Auto-launch, and in Battery allow background activity so the alarm is not frozen.',
+  },
+  vivo: {
+    section: 'Vivo / iQOO steps',
+    hint: 'Funtouch / OriginOS stops background apps. Tap Open, allow Dayekup, come back and tap "I turned it on".',
+    autostartTitle: 'Autostart & high background power',
+    autostartDesc:
+      'Turn Dayekup ON under Autostart and set Background power consumption to "High".',
+    lockScreenTitle: 'Pop-ups & lock screen',
+    lockScreenDesc:
+      'Allow "Display pop-ups while running in the background" and lock-screen display for Dayekup.',
+  },
+  samsung: {
+    section: 'Samsung steps',
+    hint: 'One UI puts unused apps to sleep. Tap Open, make sure Dayekup is NOT sleeping, come back and tap "I turned it on".',
+    autostartTitle: 'Never sleeping app',
+    autostartDesc:
+      'Add Dayekup to "Never sleeping apps" and remove it from "Sleeping apps" (Battery → Background usage limits).',
+  },
+  oneplus: {
+    section: 'OnePlus steps',
+    hint: 'OxygenOS closes background apps. Tap Open, allow Dayekup, come back and tap "I turned it on".',
+    autostartTitle: 'Auto-launch & battery',
+    autostartDesc:
+      'Turn Dayekup ON under Auto-launch and set its battery usage to "Don\'t optimize".',
+  },
+  huawei: {
+    section: 'Huawei / Honor steps',
+    hint: 'EMUI / MagicOS closes background apps. Tap Open, allow Dayekup, come back and tap "I turned it on".',
+    autostartTitle: 'App launch (manage manually)',
+    autostartDesc:
+      'Switch Dayekup to "Manage manually" and enable Auto-launch, Secondary launch and Run in background.',
+  },
+});
+
+export const permissionsOemSubtitle =
+  'Your phone brand stops background apps aggressively. Allow everything above, then the brand steps below, or your alarm may not ring when the app is closed.';
